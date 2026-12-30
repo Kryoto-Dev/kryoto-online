@@ -647,16 +647,25 @@ static const VersionSlot kUtilsGetAppID[] = {
 
 // ISteamApps: the first eight methods have not moved since 004.
 static const VersionSlot kAppsSubscribedApp[] = {
-    { "STEAMAPPS_INTERFACE_VERSION008", 6 }, { "STEAMAPPS_INTERFACE_VERSION007", 6 },
+    { "STEAMAPPS_INTERFACE_VERSION009", 6 },
+    { "STEAMAPPS_INTERFACE_VERSION008", 6 },
+    { "STEAMAPPS_INTERFACE_VERSION007", 6 },
     { "STEAMAPPS_INTERFACE_VERSION006", 6 },
 };
 static const VersionSlot kAppsDlcInstalled[] = {
-    { "STEAMAPPS_INTERFACE_VERSION008", 7 }, { "STEAMAPPS_INTERFACE_VERSION007", 7 },
+    { "STEAMAPPS_INTERFACE_VERSION009", 7 },
+    { "STEAMAPPS_INTERFACE_VERSION008", 7 },
+    { "STEAMAPPS_INTERFACE_VERSION007", 7 },
     { "STEAMAPPS_INTERFACE_VERSION006", 7 },
 };
-static const VersionSlot kAppsInstallDir[] = { { "STEAMAPPS_INTERFACE_VERSION008", 18 } };
-static const VersionSlot kAppsAppInstalled[] = { { "STEAMAPPS_INTERFACE_VERSION008", 19 } };
-
+static const VersionSlot kAppsInstallDir[] = {
+    { "STEAMAPPS_INTERFACE_VERSION009", 18 },
+    { "STEAMAPPS_INTERFACE_VERSION008", 18 },
+};
+static const VersionSlot kAppsAppInstalled[] = {
+    { "STEAMAPPS_INTERFACE_VERSION009", 19 },
+    { "STEAMAPPS_INTERFACE_VERSION008", 19 },
+};
 // ISteamUser 023 put GetAuthTicketForWebApi at 14, pushing this to 18.
 static const VersionSlot kUserLicense[] = { { "SteamUser023", 18 } };
 // ISteamGameServer: InitGameServer (private) at 0.
