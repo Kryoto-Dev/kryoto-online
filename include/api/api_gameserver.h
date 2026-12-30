@@ -178,8 +178,6 @@ S_API uint64 S_CALLTYPE SteamGameServer_GetSteamID()
 
 S_API void S_CALLTYPE SteamGameServer_RunCallbacks()
 {
-	KRYOTOLOG("[KryotoOnline] SteamGameServer_RunCallbacks\r\n");
-
 	if (g_DispatchMode == 1) return;
 	g_DispatchMode = 2;
 

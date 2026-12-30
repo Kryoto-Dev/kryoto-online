@@ -297,8 +297,6 @@ S_API void S_CALLTYPE SteamAPI_UnregisterCallback(CCallbackBase* pCb)
 
 S_API void S_CALLTYPE SteamAPI_RunCallbacks()
 {
-	KRYOTOLOG("[KryotoOnline] SteamAPI_RunCallbacks\r\n");
-
 	if (g_DispatchMode == 1)
 		return;
 
@@ -372,8 +370,6 @@ S_API void S_CALLTYPE Steam_RegisterInterfaceFuncs(void* hModule)
 
 S_API void S_CALLTYPE Steam_RunCallbacks(HSteamPipe hPipe, bool bServer)
 {
-	KRYOTOLOG("[KryotoOnline] Steam_RunCallbacks\r\n");
-
 	if (g_DispatchMode == 1)
 		return;
 

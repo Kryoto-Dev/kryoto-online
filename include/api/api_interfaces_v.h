@@ -16,6 +16,15 @@ S_API ISteamUtils* S_CALLTYPE SteamAPI_SteamUtils_v010()
 	return g_bClientReady ? g_ClientCtx.SteamUtils() : nullptr;
 }
 
+S_API ISteamUtils* S_CALLTYPE SteamAPI_SteamUtils_v011()
+{
+	KRYOTOLOG("[KryotoOnline] SteamAPI_SteamUtils_v011\r\n");
+	if (!g_bClientReady) return nullptr;
+	// 011 dropped a private slot and the old Deck method, so the 010
+	// context pointer is the wrong vtable for a 1.65 caller.
+	return (ISteamUtils*)SteamInternal_FindOrCreateUserInterface(0, "SteamUtils011");
+}
+
 S_API ISteamUGC* S_CALLTYPE SteamAPI_SteamUGC_v021()
 {
 	KRYOTOLOG("[KryotoOnline] SteamAPI_SteamUGC_v021\r\n");
@@ -34,6 +43,13 @@ S_API ISteamUtils* S_CALLTYPE SteamAPI_SteamGameServerUtils_v010()
 	return g_bServerReady ? g_ServerCtx.SteamGameServerUtils() : nullptr;
 }
 
+S_API ISteamUtils* S_CALLTYPE SteamAPI_SteamGameServerUtils_v011()
+{
+	KRYOTOLOG("[KryotoOnline] SteamAPI_SteamGameServerUtils_v011\r\n");
+	if (!g_bServerReady) return nullptr;
+	return (ISteamUtils*)SteamInternal_FindOrCreateGameServerInterface(0, "SteamUtils011");
+}
+
 S_API ISteamUGC* S_CALLTYPE SteamAPI_SteamGameServerUGC_v021()
 {
 	KRYOTOLOG("[KryotoOnline] SteamAPI_SteamGameServerUGC_v021\r\n");
@@ -44,6 +60,13 @@ S_API ISteamApps* S_CALLTYPE SteamAPI_SteamGameServerApps_v008()
 {
 	KRYOTOLOG("[KryotoOnline] SteamAPI_SteamGameServerApps_v008\r\n");
 	return g_bServerReady ? g_ServerCtx.SteamApps() : nullptr;
+}
+
+S_API ISteamApps* S_CALLTYPE SteamAPI_SteamGameServerApps_v009()
+{
+	KRYOTOLOG("[KryotoOnline] SteamAPI_SteamGameServerApps_v009\r\n");
+	if (!g_bServerReady) return nullptr;
+	return (ISteamApps*)SteamInternal_FindOrCreateGameServerInterface(g_ServerUser, "STEAMAPPS_INTERFACE_VERSION009");
 }
 
 S_API ISteamNetworking* S_CALLTYPE SteamAPI_SteamGameServerNetworking_v006()
@@ -140,6 +163,15 @@ S_API ISteamApps* S_CALLTYPE SteamAPI_SteamApps_v008()
 {
 	KRYOTOLOG("[KryotoOnline] SteamAPI_SteamApps_v008\r\n");
 	return g_bClientReady ? g_ClientCtx.SteamApps() : nullptr;
+}
+
+S_API ISteamApps* S_CALLTYPE SteamAPI_SteamApps_v009()
+{
+	KRYOTOLOG("[KryotoOnline] SteamAPI_SteamApps_v009\r\n");
+	if (!g_bClientReady) return nullptr;
+	// 009 added methods and changed GetBetaInfo, so hand back the 009
+	// interface. Ownership answers still come from the live-client hooks.
+	return (ISteamApps*)SteamInternal_FindOrCreateUserInterface(g_ClientUser, "STEAMAPPS_INTERFACE_VERSION009");
 }
 
 S_API ISteamNetworking* S_CALLTYPE SteamAPI_SteamNetworking_v006()

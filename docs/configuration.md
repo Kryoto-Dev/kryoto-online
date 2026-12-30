@@ -55,6 +55,7 @@ EmulateTicket=true
 LobbyIsolation=true
 LobbyWorldwide=true
 LobbyTag=
+LoadOverlay=false
 ```
 
 | Key | What it does |
@@ -68,6 +69,7 @@ LobbyTag=
 | `LobbyIsolation` | Tag this game's lobbies and filter every lobby search on the tag. Default `true`. See below. |
 | `LobbyWorldwide` | Search lobbies worldwide unless the game picks a distance itself. Default `true`. |
 | `LobbyTag` | What the lobbies are tagged with. Default: `ogAppId`, or the exe name when there is none. |
+| `LoadOverlay` | Load `GameOverlayRenderer` from `DllMain`. Default `false`. `KRYOTO_LOAD_OVERLAY=1` also turns it on. |
 
 **Without this file nothing is configured.** The core reports that on its
 first log line and every setting takes its default: AppID 480 with no

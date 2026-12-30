@@ -254,10 +254,11 @@ static void InstallSteamStubPatch()
 #  define KSELF(s)  s
 #endif
 
-static constexpr int kMaxTargets = 6;
+static constexpr int kMaxTargets = 8;
 
 #define KRYOTO_DETOURS(fn) \
-    { (void*)&fn<0>, (void*)&fn<1>, (void*)&fn<2>, (void*)&fn<3>, (void*)&fn<4>, (void*)&fn<5> }
+    { (void*)&fn<0>, (void*)&fn<1>, (void*)&fn<2>, (void*)&fn<3>, \
+      (void*)&fn<4>, (void*)&fn<5>, (void*)&fn<6>, (void*)&fn<7> }
 
 struct VersionSlot
 {
@@ -423,9 +424,12 @@ static std::atomic<bool> g_LoggedGetAppID{ false };
 template <int I>
 static uint32_t KCC Hooked_GetAppID(KTHIS)
 {
-    uint32_t real = reinterpret_cast<Fn_GetAppID>(g_OrigGetAppID[I])(KSELF(self));
-    if (!g_LoggedGetAppID.exchange(true))
-        Log("[KryotoOnline] GetAppID -> %u (client says %u)", g_OgAppId, real);
+    if (!g_LoggedGetAppID.load(std::memory_order_relaxed))
+    {
+        uint32_t real = reinterpret_cast<Fn_GetAppID>(g_OrigGetAppID[I])(KSELF(self));
+        if (!g_LoggedGetAppID.exchange(true))
+            Log("[KryotoOnline] GetAppID -> %u (client says %u)", g_OgAppId, real);
+    }
     return g_OgAppId;
 }
 
@@ -566,8 +570,19 @@ static void* g_OrigRequestLobbyList[kMaxTargets];
 static int   g_UsedRequestLobbyList = 0;
 static void* g_OrigDistanceFilter[kMaxTargets];
 static int   g_UsedDistanceFilter = 0;
+static void* g_OrigStringFilter = nullptr;
 static std::atomic<bool> g_GameSetDistance{ false };
 static std::atomic<bool> g_LoggedLobbyFilter{ false };
+static std::atomic<bool> g_LoggedLobbyRequest{ false };
+
+static void* OrigOrNull(void** originals, int used, int index)
+{
+    if (used <= 0)
+        return nullptr;
+    if (index >= 0 && index < used && originals[index])
+        return originals[index];
+    return originals[0];
+}
 
 template <int I>
 static void KCC Hooked_AddDistanceFilter(KTHIS, int distance)
@@ -579,19 +594,33 @@ static void KCC Hooked_AddDistanceFilter(KTHIS, int distance)
 template <int I>
 static uint64_t KCC Hooked_RequestLobbyList(KTHIS)
 {
-    void** vtable = *reinterpret_cast<void***>(self);
+    if (!g_LoggedLobbyRequest.exchange(true))
+        Log("[KryotoOnline] RequestLobbyList");
+
     bool gameChoseDistance = g_GameSetDistance.exchange(false);
 
+    // Call the saved originals, not the live vtable. SteamMatchMaking009
+    // has kept these slots, but a vtable dispatch from inside the hooked
+    // search is also how a bad `this` or a later layout change turns into
+    // a crash in steamclient with no log line after it.
     if (g_LobbyIsolation && g_LobbyTagValue[0])
-        reinterpret_cast<Fn_AddStringFilter>(vtable[kSlotAddStringFilter])(
-            KSELF(self), g_LobbyTagKey, g_LobbyTagValue, kLobbyComparisonEqual);
+    {
+        if (g_OrigStringFilter)
+            reinterpret_cast<Fn_AddStringFilter>(g_OrigStringFilter)(
+                KSELF(self), g_LobbyTagKey, g_LobbyTagValue, kLobbyComparisonEqual);
+        else
+            Log("[KryotoOnline] RequestLobbyList: string filter original missing");
+    }
 
     if (g_LobbyWorldwide && !gameChoseDistance)
-        reinterpret_cast<Fn_AddDistanceFilter>(vtable[kSlotAddDistanceFilter])(
-            KSELF(self), kLobbyDistanceWorldwide);
-
-    // The call above came back through Hooked_AddDistanceFilter.
-    g_GameSetDistance.store(false);
+    {
+        void* distance = OrigOrNull(g_OrigDistanceFilter, g_UsedDistanceFilter, I);
+        if (distance)
+            reinterpret_cast<Fn_AddDistanceFilter>(distance)(
+                KSELF(self), kLobbyDistanceWorldwide);
+        else
+            Log("[KryotoOnline] RequestLobbyList: distance filter original missing");
+    }
 
     if (!g_LoggedLobbyFilter.exchange(true))
         Log("[KryotoOnline] Lobby search filtered: %s=%s%s%s",
@@ -599,7 +628,13 @@ static uint64_t KCC Hooked_RequestLobbyList(KTHIS)
             g_LobbyWorldwide ? ", worldwide" : "",
             gameChoseDistance ? " (game set its own distance)" : "");
 
-    return reinterpret_cast<Fn_RequestLobbyList>(g_OrigRequestLobbyList[I])(KSELF(self));
+    void* request = OrigOrNull(g_OrigRequestLobbyList, g_UsedRequestLobbyList, I);
+    if (!request)
+    {
+        Log("[KryotoOnline] RequestLobbyList: original missing");
+        return 0;
+    }
+    return reinterpret_cast<Fn_RequestLobbyList>(request)(KSELF(self));
 }
 
 // ---- ISteamMatchmakingServers: the server browser -----------
@@ -638,25 +673,38 @@ static void* KCC Hooked_LanServerList(KTHIS, uint32_t app, void* response)
 // wrong slot would redirect a different method with a different
 // signature, which is worse than not hooking at all.
 
-// ISteamUtils: GetCSERIPPort (private) at 7 has kept GetAppID at 9
-// since SteamUtils005.
+// ISteamUtils: GetCSERIPPort (private) at 7 kept GetAppID at 9 from
+// SteamUtils005 through 010. SteamUtils011 dropped that private slot,
+// so GetAppID is 8 there. Confirmed on the live client: 011 slot 8 is
+// the same function as 010 slot 9, and 011 slot 9 is
+// SetOverlayNotificationPosition.
 static const VersionSlot kUtilsGetAppID[] = {
+    { "SteamUtils011", 8 },
     { "SteamUtils010", 9 }, { "SteamUtils009", 9 }, { "SteamUtils008", 9 },
     { "SteamUtils007", 9 }, { "SteamUtils006", 9 }, { "SteamUtils005", 9 },
 };
 
 // ISteamApps: the first eight methods have not moved since 004.
 static const VersionSlot kAppsSubscribedApp[] = {
-    { "STEAMAPPS_INTERFACE_VERSION008", 6 }, { "STEAMAPPS_INTERFACE_VERSION007", 6 },
+    { "STEAMAPPS_INTERFACE_VERSION009", 6 },
+    { "STEAMAPPS_INTERFACE_VERSION008", 6 },
+    { "STEAMAPPS_INTERFACE_VERSION007", 6 },
     { "STEAMAPPS_INTERFACE_VERSION006", 6 },
 };
 static const VersionSlot kAppsDlcInstalled[] = {
-    { "STEAMAPPS_INTERFACE_VERSION008", 7 }, { "STEAMAPPS_INTERFACE_VERSION007", 7 },
+    { "STEAMAPPS_INTERFACE_VERSION009", 7 },
+    { "STEAMAPPS_INTERFACE_VERSION008", 7 },
+    { "STEAMAPPS_INTERFACE_VERSION007", 7 },
     { "STEAMAPPS_INTERFACE_VERSION006", 7 },
 };
-static const VersionSlot kAppsInstallDir[] = { { "STEAMAPPS_INTERFACE_VERSION008", 18 } };
-static const VersionSlot kAppsAppInstalled[] = { { "STEAMAPPS_INTERFACE_VERSION008", 19 } };
-
+static const VersionSlot kAppsInstallDir[] = {
+    { "STEAMAPPS_INTERFACE_VERSION009", 18 },
+    { "STEAMAPPS_INTERFACE_VERSION008", 18 },
+};
+static const VersionSlot kAppsAppInstalled[] = {
+    { "STEAMAPPS_INTERFACE_VERSION009", 19 },
+    { "STEAMAPPS_INTERFACE_VERSION008", 19 },
+};
 // ISteamUser 023 put GetAuthTicketForWebApi at 14, pushing this to 18.
 static const VersionSlot kUserLicense[] = { { "SteamUser023", 18 } };
 // ISteamGameServer: InitGameServer (private) at 0.
@@ -754,6 +802,16 @@ static void InstallClientHooks(const KryotoO_Interfaces* ifaces)
 
     if (!ifaces->IsGameServer && (g_LobbyIsolation || g_LobbyWorldwide))
     {
+        if (!g_OrigStringFilter)
+        {
+            g_OrigStringFilter = ResolveSlot(ifaces, "SteamMatchMaking009", kSlotAddStringFilter);
+            if (g_OrigStringFilter)
+                Log("[KryotoOnline] AddRequestLobbyListStringFilter original saved (SteamMatchMaking009, slot %u)",
+                    (unsigned)kSlotAddStringFilter);
+            else
+                Log("[KryotoOnline] AddRequestLobbyListStringFilter original not found");
+        }
+
         static void* const dDistance[] = KRYOTO_DETOURS(Hooked_AddDistanceFilter);
         HookAcross(ifaces, "AddRequestLobbyListDistanceFilter", kMatchmakingDistanceFilter,
                    _countof(kMatchmakingDistanceFilter), dDistance, g_OrigDistanceFilter,
@@ -907,6 +965,7 @@ extern "C" void __cdecl KryotoO_Shutdown(void)
     }
 
     g_HookedTargets.clear();
+    g_OrigStringFilter = nullptr;
     g_Log = nullptr;
 }
 

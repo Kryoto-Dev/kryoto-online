@@ -3,6 +3,7 @@
 #include <DbgHelp.h>
 #include <new.h>
 #include <stdarg.h>
+#include <share.h>
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
@@ -125,31 +126,65 @@ S_API void* S_CALLTYPE SteamInternal_ContextInit(void* pData)
 // ============================================================
 
 
+static SRWLOCK g_LogLock = SRWLOCK_INIT;
+static FILE*   g_LogFile = nullptr;
+static char    g_LogPath[MAX_PATH] = { 0 };
+
+static bool EnsureLogFileLocked()
+{
+	if (g_LogFile)
+		return true;
+
+	if (!g_LogPath[0])
+	{
+		DWORD len = GetTempPathA(MAX_PATH, g_LogPath);
+		if (len == 0 || len > (MAX_PATH - 25))
+			return false;
+		if (!PathAppendA(g_LogPath, "kryoto-online.log"))
+		{
+			g_LogPath[0] = '\0';
+			return false;
+		}
+	}
+
+	// Share the file so the log can be read while the game is running.
+	g_LogFile = _fsopen(g_LogPath, "ab", _SH_DENYNO);
+	return g_LogFile != nullptr;
+}
+
+static void CloseKryotoLog()
+{
+	AcquireSRWLockExclusive(&g_LogLock);
+	if (g_LogFile)
+	{
+		fclose(g_LogFile);
+		g_LogFile = nullptr;
+	}
+	ReleaseSRWLockExclusive(&g_LogLock);
+}
+
 static void KryotoLogImpl(const char* fmt, va_list args)
 {
 	char msg[2048] = { 0 };
 	_vsnprintf_s(msg, sizeof(msg), _TRUNCATE, fmt, args);
 
-	char logPath[MAX_PATH] = { 0 };
-	DWORD len = GetTempPathA(MAX_PATH, logPath);
-	if (len == 0 || len > (MAX_PATH - 25)) return;
-
-	if (!PathAppendA(logPath, "kryoto-online.log")) return;
-
-	FILE* f = nullptr;
-	if (fopen_s(&f, logPath, "ab") != 0 || !f) return;
-
 	SYSTEMTIME st = { 0 };
 	GetLocalTime(&st);
 
-	fprintf(f, "[%04u-%02u-%02u %02u:%02u:%02u.%03u] %s",
-		st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, st.wMilliseconds, msg);
+	AcquireSRWLockExclusive(&g_LogLock);
+	if (EnsureLogFileLocked())
+	{
+		fprintf(g_LogFile, "[%04u-%02u-%02u %02u:%02u:%02u.%03u] %s",
+			st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, st.wMilliseconds, msg);
 
-	size_t msgLen = strlen(msg);
-	if (msgLen == 0 || msg[msgLen - 1] != '\n')
-		fputs("\r\n", f);
+		size_t msgLen = strlen(msg);
+		if (msgLen == 0 || msg[msgLen - 1] != '\n')
+			fputs("\r\n", g_LogFile);
 
-	fclose(f);
+		// Keep the handle open, but flush so a crash still leaves a trail.
+		fflush(g_LogFile);
+	}
+	ReleaseSRWLockExclusive(&g_LogLock);
 }
 
 void KRYOTOLOG(const char* fmt, ...)
@@ -262,11 +297,52 @@ void* InitSteamClient(HMODULE* phMod, bool bLocal, const char* iface)
 
 // ============================================================
 // LoadGameOverlay
+//
+// Off unless the ini or the environment asks for it. Loading
+// GameOverlayRenderer from DllMain is a Unity stability risk, and
+// the overlay is unused for the Spacewar spoof itself.
 // ============================================================
+
+static bool OverlayFlagOn(const char* value)
+{
+	return value && value[0]
+		&& (_stricmp(value, "true") == 0
+			|| strcmp(value, "1") == 0
+			|| _stricmp(value, "yes") == 0
+			|| _stricmp(value, "on") == 0);
+}
+
+static bool OverlayLoadRequested()
+{
+	char env[16] = { 0 };
+	DWORD envLen = GetEnvironmentVariableA("KRYOTO_LOAD_OVERLAY", env, sizeof(env));
+	if (envLen > 0 && envLen < sizeof(env) && OverlayFlagOn(env))
+		return true;
+
+	char exeDir[MAX_PATH] = { 0 };
+	if (GetModuleFileNameA(nullptr, exeDir, MAX_PATH) == 0)
+		return false;
+	if (!PathRemoveFileSpecA(exeDir))
+		return false;
+
+	char ini[MAX_PATH] = { 0 };
+	if (_snprintf_s(ini, MAX_PATH, _TRUNCATE, "%s\\kryoto-online.ini", exeDir) == _TRUNCATE)
+		return false;
+
+	char buf[16] = { 0 };
+	GetPrivateProfileStringA("Settings", "LoadOverlay", "", buf, sizeof(buf), ini);
+	return OverlayFlagOn(buf);
+}
 
 static void LoadGameOverlay()
 {
 #if defined(_WIN32)
+	if (!OverlayLoadRequested())
+	{
+		KRYOTOLOG("[KryotoOnline] Game overlay not loaded");
+		return;
+	}
+
 	#if defined(_M_IX86)
 		HMODULE hOverlay = GetModuleHandleW(L"GameOverlayRenderer.dll");
 	#elif defined(_M_AMD64)
@@ -390,6 +466,11 @@ BOOL WINAPI DllMain(HMODULE hModule, DWORD dwReason, LPVOID lpReserved)
 		KRYOTOLOG("[KryotoOnline] DllMain -> DLL_PROCESS_DETACH");
 		KryotoLobby::Shutdown();
 		s_Core.Shutdown();
+#ifdef _DEBUG
+		delete g_pDumpHandler;
+		g_pDumpHandler = nullptr;
+#endif
+		CloseKryotoLog();
 	}
 
 	return TRUE;

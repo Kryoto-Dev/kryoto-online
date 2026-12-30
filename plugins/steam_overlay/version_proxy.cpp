@@ -33,6 +33,7 @@
 // overlay_proxy.dll. The patcher renames it to version.dll or winmm.dll.
 // ============================================================
 #include <Windows.h>
+#include <share.h>
 #include <stdio.h>
 #include <stdarg.h>
 
@@ -45,21 +46,31 @@ static HMODULE g_Module        = nullptr;
 static HMODULE g_SystemProxy   = nullptr;
 static HMODULE g_Overlay       = nullptr;
 
+static int  g_LogEnabled = -1; // -1 unknown, 0 off, 1 on
+static FILE* g_LogFile = nullptr;
+
 static bool IsLogEnabled()
 {
+    if (g_LogEnabled >= 0)
+        return g_LogEnabled != 0;
+
     char iniPath[MAX_PATH] = {};
     GetModuleFileNameA(nullptr, iniPath, MAX_PATH);
     char* slash = strrchr(iniPath, '\\');
-    if (!slash) return false;
+    if (!slash) {
+        g_LogEnabled = 0;
+        return false;
+    }
     strcpy_s(slash + 1, MAX_PATH - (size_t)(slash + 1 - iniPath), "union-crax.ini");
 
     char value[16] = {};
     GetPrivateProfileStringA("Settings", "LogOverlay", "no",
         value, sizeof(value), iniPath);
-    return _stricmp(value, "yes") == 0 ||
-           _stricmp(value, "true") == 0 ||
-           _stricmp(value, "on") == 0 ||
-           strcmp(value, "1") == 0;
+    g_LogEnabled = (_stricmp(value, "yes") == 0 ||
+                    _stricmp(value, "true") == 0 ||
+                    _stricmp(value, "on") == 0 ||
+                    strcmp(value, "1") == 0) ? 1 : 0;
+    return g_LogEnabled != 0;
 }
 
 // ---- tiny log, written next to this DLL (i.e. the game folder) ----
@@ -67,22 +78,24 @@ static void Log(const char* fmt, ...)
 {
     if (!IsLogEnabled()) return;
 
-    char path[MAX_PATH] = {};
-    if (g_Module)
+    if (!g_LogFile)
     {
-        GetModuleFileNameA(g_Module, path, MAX_PATH);
-        char* slash = strrchr(path, '\\');
-        if (slash) strcpy_s(slash + 1, MAX_PATH - (size_t)(slash + 1 - path), "steam_overlay.log");
+        char path[MAX_PATH] = {};
+        if (g_Module)
+        {
+            GetModuleFileNameA(g_Module, path, MAX_PATH);
+            char* slash = strrchr(path, '\\');
+            if (slash) strcpy_s(slash + 1, MAX_PATH - (size_t)(slash + 1 - path), "steam_overlay.log");
+        }
+        if (!path[0]) return;
+        g_LogFile = _fsopen(path, "a", _SH_DENYNO);
+        if (!g_LogFile)
+            return;
     }
-    if (!path[0]) return;
 
-    FILE* f = nullptr;
-    if (fopen_s(&f, path, "a") == 0 && f)
-    {
-        va_list ap; va_start(ap, fmt); vfprintf(f, fmt, ap); va_end(ap);
-        fputc('\n', f);
-        fclose(f);
-    }
+    va_list ap; va_start(ap, fmt); vfprintf(g_LogFile, fmt, ap); va_end(ap);
+    fputc('\n', g_LogFile);
+    fflush(g_LogFile);
 }
 
 // Read the spoofed AppId from steam_appid.txt next to the exe (default 480).
