@@ -279,6 +279,14 @@ static void ReadIni(const char* ini)
         LOG("[Realtime] IL2CPP: Realtime AppId=%s Voice=%s AuthType=%u",
             g_AppIdUtf8, g_VoiceAppIdUtf8[0] ? g_VoiceAppIdUtf8 : "(none)", g_ForcedAuthType);
 }
+
+static void ShutdownCs()
+{
+    if (!g_PeerCsInit)
+        return;
+    DeleteCriticalSection(&g_PeerCs);
+    g_PeerCsInit = false;
+}
 } // namespace ModRealtimeIL2CPP
 
 
@@ -444,6 +452,14 @@ static void ReadIni(const char* ini)
     if (g_AppIdPatchEnabled)
         LOG("[Realtime/Mono] Realtime AppId=%s Voice=%s AuthType=%u",
             g_AppIdUtf8, g_VoiceAppIdUtf8[0] ? g_VoiceAppIdUtf8 : "(none)", g_ForcedAuthType);
+}
+
+static void ShutdownCs()
+{
+    if (!g_PeerCsInit)
+        return;
+    DeleteCriticalSection(&g_PeerCs);
+    g_PeerCsInit = false;
 }
 } // namespace ModRealtimeMono
 
@@ -677,8 +693,13 @@ static void RunDetectionPass()
 {
     // Phasmo gate is byte-pattern - try at any time once GameAssembly is loaded.
     if (!InterlockedCompareExchange(&g_PhasmoGate_Done, 0, 0)) {
-        if (ModPhasmoGate::TryInstall())
+        if (GetModuleHandleA("GameAssembly.dll")) {
+            ModPhasmoGate::TryInstall();
+            // GameAssembly is loaded: either this is the Phasmo build we
+            // patch, or it is some other IL2CPP game. Either way, retrying
+            // the same bytes every 200 ms buys nothing.
             InterlockedExchange(&g_PhasmoGate_Done, 1);
+        }
     }
     // IL2CPP-based modules
     if (IL2CPP_TryInit()) {
@@ -746,6 +767,8 @@ extern "C" __declspec(dllexport) void __cdecl KRYOTO_PluginShutdown(void)
     }
     MH_DisableHook(MH_ALL_HOOKS);
     MH_Uninitialize();
+    ModRealtimeIL2CPP::ShutdownCs();
+    ModRealtimeMono::ShutdownCs();
     LOG("[Universal] plugin shutdown");
 }
 

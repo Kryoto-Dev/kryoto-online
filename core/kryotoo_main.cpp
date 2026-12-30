@@ -424,9 +424,12 @@ static std::atomic<bool> g_LoggedGetAppID{ false };
 template <int I>
 static uint32_t KCC Hooked_GetAppID(KTHIS)
 {
-    uint32_t real = reinterpret_cast<Fn_GetAppID>(g_OrigGetAppID[I])(KSELF(self));
-    if (!g_LoggedGetAppID.exchange(true))
-        Log("[KryotoOnline] GetAppID -> %u (client says %u)", g_OgAppId, real);
+    if (!g_LoggedGetAppID.load(std::memory_order_relaxed))
+    {
+        uint32_t real = reinterpret_cast<Fn_GetAppID>(g_OrigGetAppID[I])(KSELF(self));
+        if (!g_LoggedGetAppID.exchange(true))
+            Log("[KryotoOnline] GetAppID -> %u (client says %u)", g_OgAppId, real);
+    }
     return g_OgAppId;
 }
 
