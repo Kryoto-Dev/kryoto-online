@@ -262,11 +262,52 @@ void* InitSteamClient(HMODULE* phMod, bool bLocal, const char* iface)
 
 // ============================================================
 // LoadGameOverlay
+//
+// Off unless the ini or the environment asks for it. Loading
+// GameOverlayRenderer from DllMain is a Unity stability risk, and
+// the overlay is unused for the Spacewar spoof itself.
 // ============================================================
+
+static bool OverlayFlagOn(const char* value)
+{
+	return value && value[0]
+		&& (_stricmp(value, "true") == 0
+			|| strcmp(value, "1") == 0
+			|| _stricmp(value, "yes") == 0
+			|| _stricmp(value, "on") == 0);
+}
+
+static bool OverlayLoadRequested()
+{
+	char env[16] = { 0 };
+	DWORD envLen = GetEnvironmentVariableA("KRYOTO_LOAD_OVERLAY", env, sizeof(env));
+	if (envLen > 0 && envLen < sizeof(env) && OverlayFlagOn(env))
+		return true;
+
+	char exeDir[MAX_PATH] = { 0 };
+	if (GetModuleFileNameA(nullptr, exeDir, MAX_PATH) == 0)
+		return false;
+	if (!PathRemoveFileSpecA(exeDir))
+		return false;
+
+	char ini[MAX_PATH] = { 0 };
+	if (_snprintf_s(ini, MAX_PATH, _TRUNCATE, "%s\\kryoto-online.ini", exeDir) == _TRUNCATE)
+		return false;
+
+	char buf[16] = { 0 };
+	GetPrivateProfileStringA("Settings", "LoadOverlay", "", buf, sizeof(buf), ini);
+	return OverlayFlagOn(buf);
+}
 
 static void LoadGameOverlay()
 {
 #if defined(_WIN32)
+	if (!OverlayLoadRequested())
+	{
+		KRYOTOLOG("[KryotoOnline] Game overlay not loaded");
+		return;
+	}
+
 	#if defined(_M_IX86)
 		HMODULE hOverlay = GetModuleHandleW(L"GameOverlayRenderer.dll");
 	#elif defined(_M_AMD64)
